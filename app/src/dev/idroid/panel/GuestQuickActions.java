@@ -203,6 +203,12 @@ final class GuestQuickActions {
         ImageButton pin = button(mediaRow, R.drawable.nav_pin,
                 pinned ? R.string.nav_unpin : R.string.nav_pin, activity::toggleScreenPin);
         if (pinned) pin.setColorFilter(activity.getColor(R.color.accent));
+        // An iPhone Duo's panel and orientation, chosen by hand (DuoControls), a row of their own.
+        if (activity.hasDuoControls()) {
+            LinearLayout duo = row(box);
+            button(duo, R.drawable.nav_duo, R.string.duo_panel_title, activity::nextDuoPanel);
+            button(duo, R.drawable.nav_rotate_auto, R.string.duo_orientation_title, activity::nextDuoOrientation);
+        }
         LinearLayout bottom = row(box);
         button(bottom, R.drawable.nav_switch, R.string.nav_switch, () -> {
             activity.unpinIfPinned();

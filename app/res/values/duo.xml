@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <!-- The iPhone Duo's panel chosen by hand (DuoControls): a desktop window's bar, quick actions, Ctrl+Alt+D. -->
+    <string name="duo_panel_title">iPhone Duo screen</string>
+    <string name="duo_controls_handle">iPhone Duo screen and orientation</string>
+    <string name="duo_panel_auto">Auto</string>
+    <string name="duo_panel_outer">Outer</string>
+    <string name="duo_panel_inner">Inner</string>
+    <string name="duo_panel_now">iPhone Duo screen: %1$s</string>
+    <string name="duo_panel_shortcut">Switch between Auto, Outer and Inner</string>
+    <string name="duo_panel_shortcut_desktop">Switch between Outer and Inner</string>
+    <string name="duo_panel_turn">iPhone Duo screen: %1$s. Click for %2$s</string>
+    <!-- Which way up the iPhone Duo is held, as iOS is told it (DuoControls): the caption bar, Ctrl+Alt+R. -->
+    <string name="duo_orientation_title">Orientation</string>
+    <string name="duo_orientation_auto">Auto-rotate</string>
+    <string name="duo_orientation_portrait">Portrait</string>
+    <string name="duo_orientation_landscape">Landscape</string>
+    <string name="duo_orientation_now">Orientation: %1$s</string>
+    <string name="duo_orientation_shortcut">Switch between Auto-rotate, Portrait and Landscape</string>
+    <string name="duo_orientation_shortcut_desktop">Switch between Portrait and Landscape</string>
+    <string name="duo_orientation_turn">Orientation: %1$s. Click for %2$s</string>
+</resources>

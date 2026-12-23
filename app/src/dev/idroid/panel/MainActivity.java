@@ -34,6 +34,7 @@ public final class MainActivity extends Activity {
     private final BluetoothPower bluetooth = new BluetoothPower(this);
     private MotionLink motionLink;
     private DuoHinge duoHinge;  // an iPhone Duo's: the foldable's own hinge
+    private DuoControls duoControls;  // an iPhone Duo's: its panel chosen by hand, in a desktop window
     private AudioLink sound;
     private CameraLink camera;
     private HapticLink haptics;         // iOS's haptics, for this device's motor
@@ -392,7 +393,14 @@ public final class MainActivity extends Activity {
                 android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
         overlayParams.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
         root.addView(performance, overlayParams);
+        if (device == Device.DUO) {
+            duoControls = new DuoControls(this, root, content,
+                    (degrees, inner) -> { if (link != null) link.hinge(degrees, inner); },
+                    this::duoPanelChanged);
+        }
         setContentView(root);
+        if (duoControls != null) duoControls.attached();
+        if (device == Device.DUO) panel.windowModeChanged();  // a desktop window's mouse is not captured
         if (device == Device.PHONE && hasPip(this)) panel.onLayout(this::updatePip);
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
         applyImmersiveMode();
@@ -571,6 +579,7 @@ public final class MainActivity extends Activity {
     public boolean dispatchKeyShortcutEvent(KeyEvent e) {
         // Android can offer a chord here instead of dispatchKeyEvent. System-reserved
         // shortcuts that never reach this window remain Android's.
+        if (duoControls != null && duoControls.key(e)) return true;
         if (!watch && !mac && link != null && (gamepad.key(e) || panel.mouseKey(e) || link.keyboard.key(e))) return true;
         return super.dispatchKeyShortcutEvent(e);
     }
@@ -581,6 +590,8 @@ public final class MainActivity extends Activity {
                 && (e.isFromSource(InputDevice.SOURCE_MOUSE) || e.isFromSource(InputDevice.SOURCE_TOUCHPAD))) {
             return true;
         }
+        // Ctrl+Alt+D chooses an iPhone Duo's panel (DuoControls), before the keyboard's keys go to iOS.
+        if (duoControls != null && duoControls.key(e)) return true;
         // A physical keyboard's Back and volume keys belong to that keyboard, not
         // the host navigation bar or the phone's volume rocker.
         if (!watch && !mac && link != null && (gamepad.key(e) || panel.mouseKey(e) || link.keyboard.key(e))) return true;
@@ -846,7 +857,12 @@ public final class MainActivity extends Activity {
         if (c == null) return;
         c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         int hide = hiddenBars();
-        c.hide(hide);
+        // An iPhone Duo's panel choice sits in a desktop window's caption bar (DuoControls): the
+        // caption stays, where there is one, so its height is reported to the app (hidden, DeX
+        // still draws it but reports none).
+        int caption = duoControls != null ? WindowInsets.Type.captionBar() : 0;
+        c.hide(hide & ~caption);
+        if (caption != 0) c.show(caption);
         if (hide != WindowInsets.Type.systemBars()) c.show(WindowInsets.Type.navigationBars());
         boolean room = leavesRoomAtTop();
         boolean bottomRoom = leavesRoomAtBottom();
@@ -970,6 +986,22 @@ public final class MainActivity extends Activity {
                 || (macControls != null && (macControls.isBarOpen() || macControls.isBlackedOut()));
         performance.sync(hidden);
     }
+
+    /** Listed in Android's keyboard shortcuts (Meta+/): an iPhone Duo's panel choice. */
+    @Override
+    public void onProvideKeyboardShortcuts(java.util.List<android.view.KeyboardShortcutGroup> data,
+            android.view.Menu menu, int deviceId) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId);
+        if (duoControls == null) return;
+        android.view.KeyboardShortcutGroup g = new android.view.KeyboardShortcutGroup(getString(R.string.duo_panel_title));
+        boolean desktop = DuoDisplay.onDesktop(this);  // no Auto there (DuoPanelChoice)
+        g.addItem(new android.view.KeyboardShortcutInfo(getString(desktop ? R.string.duo_panel_shortcut_desktop
+                : R.string.duo_panel_shortcut), KeyEvent.KEYCODE_D, KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON));
+        g.addItem(new android.view.KeyboardShortcutInfo(getString(desktop ? R.string.duo_orientation_shortcut_desktop
+                : R.string.duo_orientation_shortcut), KeyEvent.KEYCODE_R, KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON));
+        data.add(g);
+    }
+
     @Override
     public void onPictureInPictureModeChanged(boolean small, android.content.res.Configuration config) {
         super.onPictureInPictureModeChanged(small, config);
@@ -1012,10 +1044,66 @@ public final class MainActivity extends Activity {
         link.retellQuarterTurns();
     }
 
+    /**
+     * The hinge as iOS is told it: the foldable's, or with a panel held by hand (DuoPanelChoice)
+     * that panel's end, flat or shut, whatever the phone does. DuoHinge is asked either way, so
+     * it goes on noting where Android moves between its screens. A sweep (DuoControls) tells
+     * its own angles until it ends.
+     */
     private void tellDuoHinge() {
-        if (link == null) return;
-        boolean inner = DuoDisplay.onUnfoldedScreen(this);
-        link.hinge(duoHinge != null ? duoHinge.told(inner) : inner ? 180f : 0f, inner);
+        if (link == null || (duoControls != null && duoControls.sweeping())) return;
+        boolean unfolded = DuoDisplay.onUnfoldedScreen(this);
+        float degrees = duoHinge != null ? duoHinge.told(unfolded) : unfolded ? 180f : 0f;
+        if (DuoDisplay.choice(this) == DuoPanelChoice.AUTO) {
+            link.hinge(degrees, unfolded);
+        } else {
+            boolean inner = DuoDisplay.showsInner(this);
+            link.hinge(inner ? DuoPanelChoice.FLAT : DuoPanelChoice.SHUT, inner);
+        }
+    }
+
+    /** An iPhone Duo's panel chosen by hand has changed, or a sweep to it passed the swap or ended. */
+    private void duoPanelChanged() {
+        if (link != null) link.retellQuarterTurns();
+        if (panel != null) panel.duoPanelChanged();
+        tellDuoHinge();
+    }
+
+    /** Quick actions: the next of an iPhone Duo's panel choices. */
+    boolean hasDuoControls() {
+        return duoControls != null;
+    }
+
+    void nextDuoPanel() {
+        if (duoControls != null) duoControls.next();
+    }
+
+    void nextDuoOrientation() {
+        if (duoControls != null) duoControls.nextOrientation();
+    }
+
+    /**
+     * Opens this window again at bounds, and closes this one (DuoControls.reshape). Through a
+     * step of its own task (DesktopReshape): a window this one starts would be in its task,
+     * closed with it; and desktop mode gives a window opened as another of the app's closes (a
+     * trampoline) that window's bounds, whatever it asks for, so the bounds go on this first
+     * step, which the window opened from it then inherits.
+     */
+    void openAgainAt(android.graphics.Rect bounds) {
+        android.content.Intent step = new android.content.Intent(this, DesktopReshape.class)
+                .putExtra(DesktopReshape.INTENT, new android.content.Intent(this, MainActivity.class))
+                .putExtra(DesktopReshape.BOUNDS, bounds)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        android.app.ActivityOptions o = android.app.ActivityOptions.makeBasic().setLaunchBounds(bounds);
+        if (Build.VERSION.SDK_INT >= 30 && getDisplay() != null) o.setLaunchDisplayId(getDisplay().getDisplayId());
+        try {
+            startActivity(step, o.toBundle());
+        } catch (RuntimeException e) {
+            android.util.Log.w("iDroid", "desktop window not opened again", e);
+            return;
+        }
+        android.util.Log.i("iDroid", "desktop window opened again as " + bounds);
+        finishAndRemoveTask();
     }
 
     @Override
@@ -1024,10 +1112,18 @@ public final class MainActivity extends Activity {
         if (link != null) link.refreshDisplayRotation();
         if (motionLink != null) motionLink.refreshDisplay(this);
         syncMacDisplay();
+        // It may have moved display, or become or stopped being a desktop or split-screen window
+        // (a change of windowing mode is a change of the window's size, so it comes here too).
+        if (duoControls != null) {
+            duoControls.displayChanged();
+            duoControls.windowChanged();
+        }
+        if (duoControls != null && panel != null) panel.windowModeChanged();
         followDuoFold();
         if (newConfig.densityDpi != lastDensityDpi) {
             lastDensityDpi = newConfig.densityDpi;
             if (panel != null) panel.onDensityChanged();
+            if (duoControls != null) duoControls.densityChanged();
             if (watchCase != null) watchCase.onDensityChanged();
             if (mac && macRoot != null && macControls != null) rebuildMacControls();
         }
@@ -1512,6 +1608,7 @@ public final class MainActivity extends Activity {
         lastDisplayRotationState = -1;
         if (orientationLock != null) orientationLock.stop();
         if (duoHinge != null) duoHinge.stop();
+        if (duoControls != null) duoControls.stop();
         if (camera != null) camera.pause();
         if (haptics != null) { haptics.close(); haptics = null; }
         volumeHandler.removeCallbacks(volumePoll);

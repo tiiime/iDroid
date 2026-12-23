@@ -343,6 +343,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         Device device = Device.current(context);
         watch = device == Device.WATCH;
         mac = device == Device.MAC;
+        // The panel takes focus to capture a mouse; with a keyboard attached Android would ring
+        // it with its default focus highlight, a line around iOS's picture (desktop windows).
+        if (Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);
         int slop = ViewConfiguration.get(context).getScaledTouchSlop();
         menuBar = mac ? new MacMenuBar(device.home(context), slop, this::sendDirect) : null;
         touchMouse = mac ? new MacTouchMouse(slop, this::sendContacts) : null;
@@ -392,6 +395,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             padZoomPrefs.registerOnSharedPreferenceChangeListener(padZoomChanged);
         getContext().getContentResolver().registerContentObserver(
                 Settings.Global.getUriFor("low_power"), false, saverObserver);
+        refreshDesktop();
         if (requestedHz > 0) applyRateNow();
     }
 
@@ -485,6 +489,31 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     // Large displays can ignore the activity orientation request. Keep frames, touch
     // coordinates and sensor reports in the same orientation even in a wide window.
+    /** The window may have moved display, or come to fill it, or stopped. */
+    void windowModeChanged() {
+        if (refreshDesktop()) {
+            cancelTouches();
+            syncRotation();  // the way chosen in its caption holds there, the display's elsewhere
+        }
+        updateMouseCapture();  // a desktop window's mouse is not captured
+    }
+
+    /**
+     * In a desktop window (an iPhone Duo's on a desktop display, DuoDisplay.onDesktop), where the
+     * caption's orientation holds; elsewhere the display's rotation holds. Kept, as working it out
+     * reads the configuration.
+     */
+    private boolean desktop;
+
+    /** Works out desktop again: whether it changed. */
+    private boolean refreshDesktop() {
+        Context c = getContext();
+        boolean now = duo && DuoDisplay.onDesktop(c);
+        if (now == desktop) return false;
+        desktop = now;
+        return true;
+    }
+
     void setPortraitLocked(boolean locked) {
         if (portraitLocked == locked) return;
         cancelTouches();
@@ -497,6 +526,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private int displayQuarterTurns(int width, int height) {
         int q = 0;
         if (!watch && !mac && !portraitLocked) {
+            // An iPhone Duo held one way up by hand (DuoControls): a desktop monitor is always
+            // landscape, so the window's own says nothing of how its person wants it.
+            int held = duo ? DuoDisplay.heldTurns(getContext()) : -1;
+            // On a desktop display one is always held (DuoPanelChoice.desktopOrientation).
+            if (held >= 0) return held;
             Display d = getDisplay();
             int rot = d != null ? d.getRotation() : Surface.ROTATION_0;
             q = rot & 3;
@@ -752,6 +786,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (enabled == pixelPerfect) return;
         cancelTouches();
         pixelPerfect = enabled;
+        syncRotation();
+    }
+
+    /**
+     * An iPhone Duo's panel was chosen by hand (DuoPanelChoice), with no change of Android's
+     * screen to lay the view out again: the picture's turn and rectangle are worked out anew, and
+     * a touch held on the panel it leaves ends there.
+     */
+    void duoPanelChanged() {
+        if (!duo) return;
+        cancelTouches();
         syncRotation();
     }
 
@@ -2326,6 +2371,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public boolean onGenericMotionEvent(MotionEvent e) {
+        if (desktopMouse(e)) return desktopPointer(e);
         if (!watch && !mac && Mouse.motion(e)) return mouseEvent(e, false);
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_SCROLL
@@ -2431,6 +2477,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (desktopMouse(e)) return desktopPointer(e);
         if (!watch && !mac && Mouse.motion(e)) return mouseEvent(e, false);
         // Each sample of a touch as the screen reports it, not gathered into Android's frames:
         // a frame's batch is handed over as the frame begins, so every move waited for the next
@@ -2513,8 +2560,69 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         link.mouseReport(nanos, slot, buttons, dx, dy, sx, sy);
     }
 
+    /** An iPhone's or iPad's desktop window (desktop), whose mouse is not captured (desktopMouse). */
+    private boolean uncapturedDesktop() {
+        return desktop && !watch && !mac;
+    }
+
+    /**
+     * A mouse over an iPhone's or iPad's desktop window (desktop). Such a window is one among
+     * others, so its mouse is not captured: it must be able to leave the window, and reach the
+     * window's own controls (the full-screen handle included).
+     */
+    private boolean desktopMouse(MotionEvent e) {
+        if (!uncapturedDesktop() || hasPointerCapture() || !isMouseEvent(e)) return false;
+        mice.noticed(e.getDeviceId());  // a keyboard's dormant mouse is published on its first real sample
+        return true;
+    }
+
+    /**
+     * The uncaptured mouse of a desktop window: iOS's pointer goes where Android's cursor is
+     * over the panel (an absolute position, turned as touches are), so it carries on from where
+     * the cursor comes in. A press, its drag and release are a touch there (an iPhone takes a
+     * click at an absolute position for a long press); the wheel is iOS's, under the pointer,
+     * without the buttons, which are the touch's.
+     */
+    private boolean desktopPointer(MotionEvent e) {
+        if (link == null) return true;
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_SCROLL) {
+            if (!mice.active()) return true;
+            int slot = mouseSlot(e.getDeviceId());
+            if (slot >= 0) Mouse.samples(mice, slot, e, false, link.panelOrientation, false);
+            return true;
+        }
+        if (action == MotionEvent.ACTION_HOVER_EXIT || action == MotionEvent.ACTION_BUTTON_PRESS
+                || action == MotionEvent.ACTION_BUTTON_RELEASE) return true;  // the press is the touch below
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE
+                || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            sendContacts(e);
+            return true;
+        }
+        float px = e.getX(), py = e.getY();
+        if (!Float.isFinite(px) || !Float.isFinite(py)) return true;
+        float u, v;
+        int q;
+        synchronized (lock) {
+            float sw = screen.width(), sh = screen.height();
+            if (sw <= 0f || sh <= 0f) return true;
+            u = clamp01((px - screen.left) / sw);
+            v = clamp01((py - screen.top) / sh);
+            q = quarterTurns;
+        }
+        float x, y;
+        switch (q & 3) {
+            case 1:  x = 1f - v; y = u;      break;
+            case 2:  x = 1f - u; y = 1f - v; break;
+            case 3:  x = v;      y = 1f - u; break;
+            default: x = u;      y = v;      break;
+        }
+        link.pointer(timeOf(e), 0, PanelLink.POINTER_ABSOLUTE, x, y);
+        return true;
+    }
+
     private void updateMouseCapture() {
-        if (!mice.shouldCapture()) {
+        if (!mice.shouldCapture() || uncapturedDesktop()) {
             if (hasPointerCapture()) releasePointerCapture();
         } else if (!hasPointerCapture() && hasWindowFocus()) {
             setFocusableInTouchMode(true);

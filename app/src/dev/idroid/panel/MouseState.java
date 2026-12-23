@@ -101,6 +101,17 @@ final class MouseState {
         return false;
     }
 
+    /**
+     * A real sample from this device came another way (a desktop window's uncaptured mouse,
+     * PanelView.desktopPointer): a keyboard's dormant mouse is published now, with no report.
+     */
+    void noticed(int id) {
+        int i = slot(id);
+        if (i < 0 || slots[i].published) return;
+        slots[i].published = true;
+        if (online) out.mouseDevice(i, slots[i]);
+    }
+
     int slot(int id) {
         for (int i = 0; i < SLOTS; i++) if (slots[i] != null && slots[i].id == id) return i;
         return -1;
