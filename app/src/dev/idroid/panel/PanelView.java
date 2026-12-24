@@ -765,8 +765,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private void layoutScreen(int width, int height) {
         int screenTurns = displayQuarterTurns(width, height);
         // An iPhone Duo's inner panel on an unfolded screen held its own way up like a book (a MIX
-        // Fold 4's) is shown a quarter turn from the screen's (DuoTurns).
-        int q = duo ? DuoDisplay.pictureTurns(getContext(), screenTurns) : screenTurns;
+        // Fold 4's) is shown a quarter turn from the screen's (DuoTurns). When locked upright
+        // (`portraitLocked`), the inner panel lies at picture turn 3 (deviceTurns == 0).
+        int q = duo ? DuoDisplay.pictureTurns(getContext(), screenTurns, portraitLocked) : screenTurns;
         int deviceTurns = duo ? DuoDisplay.deviceTurns(getContext(), q) : q;
         float aspect = defaultAspect;
         int panelWidth = 0, panelHeight = 0;
@@ -976,6 +977,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         onLayout = r;
     }
 
+    /** Layer opacity at `now`: hides stale frames from the other Duo panel during a fold/unfold grace window. Guarded by lock. */
+    private float layerAlpha(long now) {
+        float alpha = shown(now);
+        if (duo && alpha > 0f) {
+            long hostSize = DisplayLink.frameSize();
+            int fw = (int) (hostSize >>> 32), fh = (int) hostSize;
+            if (fw > 0 && fh > 0 && !ofThisScreen(fw, fh)) {
+                removeCallbacks(redrawAfterGrace);
+                postDelayed(redrawAfterGrace,
+                        Math.max(1, otherPanelSince + OTHER_PANEL_GRACE_MS - android.os.SystemClock.uptimeMillis()));
+                return 0f;
+            }
+        }
+        return alpha;
+    }
+
     /** Where the GPU's own pictures go, when the host sends those (DisplayLink), and how much they show. */
     private void placeLayer() {
         int l, t, w, h, q;
@@ -994,7 +1011,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             w = Math.round(screen.right * sx) - l;
             h = Math.round(screen.bottom * sy) - t;
             q = quarterTurns;
-            alpha = shown(SystemClock.uptimeMillis());
+            alpha = layerAlpha(SystemClock.uptimeMillis());
         }
         // A failure keeps the layer hidden here too: a relayout or a power update must not
         // bring it back over the reason.
@@ -1033,7 +1050,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 shown = iosShown(now);
                 boolean empty = !failed && frame == null && splashStart == 0;
                 needCanvas = !empty || !surfaceCleared;
-                alpha = shown(now);
+                alpha = layerAlpha(now);
                 if (!failed && alpha > 0f && !orientationSynced) {
                     orientationSynced = true;
                     orientationResyncPosted = true;
