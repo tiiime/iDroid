@@ -765,8 +765,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private void layoutScreen(int width, int height) {
         int screenTurns = displayQuarterTurns(width, height);
         // An iPhone Duo's inner panel on an unfolded screen held its own way up like a book (a MIX
-        // Fold 4's) is shown a quarter turn from the screen's (DuoTurns).
-        int q = duo ? DuoDisplay.pictureTurns(getContext(), screenTurns) : screenTurns;
+        // Fold 4's) is shown a quarter turn from the screen's (DuoTurns). When locked upright
+        // (`portraitLocked`), the inner panel lies at picture turn 3 (deviceTurns == 0).
+        int q = duo ? DuoDisplay.pictureTurns(getContext(), screenTurns, portraitLocked) : screenTurns;
         int deviceTurns = duo ? DuoDisplay.deviceTurns(getContext(), q) : q;
         float aspect = defaultAspect;
         int panelWidth = 0, panelHeight = 0;
